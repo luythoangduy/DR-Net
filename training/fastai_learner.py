@@ -1,108 +1,14 @@
 """
-FastAI Learner creation following mem_model.ipynb structure
+FastAI Learner creation for DR-Net (momentum-anchored, multi-scale fusion model)
 """
 
 from fastai.vision.all import *
 import torch.nn as nn
-import torch
-from copy import deepcopy
+
+from .losses import FocalLoss, AsymmetricLoss
 
 
-# Focal Loss Implementation (from notebook)
-class FocalLoss(nn.Module):
-    def __init__(self, alpha=1, gamma=2, reduction='mean'):
-        """
-        Focal Loss to address class imbalance and hard sample mining
-
-        Args:
-            alpha (float): Weighting factor for positive samples
-            gamma (float): Focusing parameter
-            reduction (str): Reduction method ('mean', 'sum', or 'none')
-        """
-        super(FocalLoss, self).__init__()
-        self.alpha = alpha
-        self.gamma = gamma
-        self.reduction = reduction
-
-    def forward(self, inputs, targets):
-        """
-        Compute focal loss
-
-        Args:
-            inputs (torch.Tensor): Model predictions (logits)
-            targets (torch.Tensor): Ground truth labels
-
-        Returns:
-            torch.Tensor: Computed loss
-        """
-        # Apply sigmoid to convert logits to probabilities
-        BCE_loss = F.binary_cross_entropy_with_logits(inputs, targets, reduction='none')
-
-        # Focal Loss modification
-        pt = torch.exp(-BCE_loss)
-        F_loss = self.alpha * (1-pt)**self.gamma * BCE_loss
-
-        if self.reduction == 'mean':
-            return torch.mean(F_loss)
-        elif self.reduction == 'sum':
-            return torch.sum(F_loss)
-        else:
-            return F_loss
-
-
-# Asymmetric Loss Implementation (from notebook)
-class AsymmetricLoss(nn.Module):
-    def __init__(self, gamma_neg=4, gamma_pos=1, clip=0.05, eps=1e-8, reduction='mean'):
-        """
-        Asymmetric Loss to handle class imbalance and hard negative mining
-
-        Args:
-            gamma_neg (float): Focusing parameter for negative samples
-            gamma_pos (float): Focusing parameter for positive samples
-            clip (float): Clip the predictions to prevent extreme values
-            eps (float): Small epsilon to prevent log(0)
-            reduction (str): Reduction method ('mean', 'sum', or 'none')
-        """
-        super(AsymmetricLoss, self).__init__()
-        self.gamma_neg = gamma_neg
-        self.gamma_pos = gamma_pos
-        self.clip = clip
-        self.eps = eps
-        self.reduction = reduction
-
-    def forward(self, x, y):
-        """
-        Compute asymmetric loss
-
-        Args:
-            x (torch.Tensor): Model predictions (logits)
-            y (torch.Tensor): Ground truth labels
-
-        Returns:
-            torch.Tensor: Computed loss
-        """
-        # Convert to probabilities
-        x_sigmoid = torch.sigmoid(x)
-
-        # Clip predictions to prevent extreme values
-        xs_min = x_sigmoid.clamp(min=self.eps)
-        xs_max = x_sigmoid.clamp(max=1-self.eps)
-
-        # Asymmetric term for positive and negative samples
-        loss_pos = -y * torch.log(xs_min) * torch.pow(1 - xs_min, self.gamma_pos)
-        loss_neg = -(1 - y) * torch.log(1 - xs_max) * torch.pow(xs_max, self.gamma_neg)
-
-        loss = loss_pos + loss_neg
-
-        if self.reduction == 'mean':
-            return torch.mean(loss)
-        elif self.reduction == 'sum':
-            return torch.sum(loss)
-        else:
-            return loss
-
-
-# Custom Loss Wrapper for FastAI
+# Loss Wrapper for FastAI
 class ChestXrayLoss(Module):
     def __init__(self, loss_type, **kwargs):
         super().__init__()
@@ -125,21 +31,6 @@ class ChestXrayLoss(Module):
         return self.loss(preds, targets)
 
 
-# Custom Callback for Momentum Update (placeholder from notebook)
-class MomentumUpdateCallback(Callback):
-    def __init__(self, warmup_epochs):
-        super().__init__()
-        self.warmup_epochs = warmup_epochs
-
-    def after_batch(self):
-        if hasattr(self.learn.model, 'momentum_final_block'):
-            # Apply warm-up during the first few epochs
-            is_warmup = self.learn.epoch < self.warmup_epochs
-            self.learn.model.momentum_final_block.update(
-                self.learn.model.final_block, warmup=is_warmup
-            )
-
-
 # Model Wrapper for FastAI
 class ModelWrapper(nn.Module):
     """Wrapper to ensure model works with FastAI"""
@@ -155,55 +46,30 @@ def create_fastai_learner(
     dls,                            # DataLoaders object
     model=None,                     # Pre-instantiated model
     num_classes=14,                 # Number of output classes
-    lr=1e-4,                        # Learning rate
-    momentum=0.9,                   # Momentum for memory bank
     dropout_rate=0.3,               # Dropout rate for classifier
     mixup=False,                    # Whether to use mixup augmentation
     wd=1e-2,                        # Weight decay
     cbs=None,                       # Additional callbacks
-    warmup_epochs=0,                # Number of warm-up epochs
     loss_type='bce',                # Loss type: 'bce', 'focal', or 'asymmetric'
     focal_alpha=1,                  # Focal loss alpha parameter
     focal_gamma=2,                  # Focal loss gamma parameter
     asymmetric_gamma_neg=4,         # Asymmetric loss gamma for negative samples
     asymmetric_gamma_pos=1,         # Asymmetric loss gamma for positive samples
-    update_strategy='rarity',       # Memory bank update strategy
-    bank_size=512,                  # Memory bank size
-    top_k=3,                        # Number of features to retrieve from memory
-    normalize_retrieved=True,       # Normalize retrieved features
-    rarity_threshold=0.2,           # Rarity threshold for update
-    diversity_weight=0.5,           # Diversity weight for hybrid strategy
-    model_name='efficientnet_b0',   # Model architecture
+    use_momentum=True,              # Enable the momentum-anchored branch (Eq. 2-3)
+    momentum=0.999,                 # EMA coefficient for the momentum branch
+    use_multiscale=True,            # Enable the multi-scale fusion module (Eq. 9)
+    multiscale_reduction=8,         # Channel reduction factor per fusion branch
+    use_conv1x1=True,               # Enable the 1x1 fusion branch
+    use_conv3x3=True,               # Enable the 3x3 fusion branch
+    use_conv5x5=True,               # Enable the 5x5 fusion branch
+    model_name='efficientnet_v2_s', # Backbone architecture
     use_fp16=True                   # Use mixed precision training
 ):
     """
-    Create a FastAI Learner for ChestXrayModel
-    Following the exact structure from mem_model.ipynb
+    Create a FastAI Learner for the DR-Net ChestXrayModel.
 
-    Args:
-        dls: FastAI DataLoaders
-        model: Pre-instantiated model (if None, will create one)
-        num_classes: Number of disease classes
-        lr: Learning rate
-        momentum: Memory bank momentum
-        dropout_rate: Dropout rate
-        mixup: Use mixup augmentation
-        wd: Weight decay
-        cbs: Additional callbacks
-        warmup_epochs: Warmup epochs for momentum
-        loss_type: Loss function type
-        focal_alpha: Focal loss alpha
-        focal_gamma: Focal loss gamma
-        asymmetric_gamma_neg: ASL gamma for negatives
-        asymmetric_gamma_pos: ASL gamma for positives
-        update_strategy: Memory bank strategy
-        bank_size: Memory bank size
-        top_k: Number of features to retrieve from memory
-        normalize_retrieved: Whether to normalize retrieved features
-        rarity_threshold: Threshold for rarity-based updates
-        diversity_weight: Weight for diversity in hybrid strategy
-        model_name: Backbone architecture
-        use_fp16: Use mixed precision
+    The momentum branch is updated automatically inside the model's forward
+    pass during training, so no dedicated callback is required.
 
     Returns:
         learn: FastAI Learner
@@ -217,26 +83,20 @@ def create_fastai_learner(
             num_classes=num_classes,
             backbone=model_name,
             dropout_rate=dropout_rate,
-            use_memory=True if bank_size > 0 else False,
-            bank_size=bank_size,
-            update_strategy=update_strategy,
-            top_k=top_k,
-            normalize_retrieved=normalize_retrieved,
-            rarity_threshold=rarity_threshold,
-            diversity_weight=diversity_weight,
-            memory_momentum=momentum
+            use_momentum=use_momentum,
+            momentum=momentum,
+            use_multiscale=use_multiscale,
+            multiscale_reduction=multiscale_reduction,
+            use_conv1x1=use_conv1x1,
+            use_conv3x3=use_conv3x3,
+            use_conv5x5=use_conv5x5,
         )
         print(f"\nCreated model: {model_name}")
-        print(f"  Update memory: {bank_size > 0}")
-        print(f"  Update strategy: {update_strategy}")
-        print(f"  Bank size: {bank_size}")
-        print(f"  Top-k: {top_k}")
-        print(f"  Normalize retrieved: {normalize_retrieved}")
-        print(f"  Memory momentum: {momentum}")
+        print(f"  Momentum branch: {use_momentum} (m={momentum})")
+        print(f"  Multi-scale fusion: {use_multiscale} (1x1={use_conv1x1}, 3x3={use_conv3x3}, 5x5={use_conv5x5})")
 
     # Prepare default callbacks
     default_cbs = [
-        MomentumUpdateCallback(warmup_epochs),  # Custom callback with warm-up
         SaveModelCallback(monitor='valid_loss'),  # Save best model
         EarlyStoppingCallback(monitor='valid_loss', patience=3)  # Early stopping
     ]
@@ -276,7 +136,6 @@ def create_fastai_learner(
         learn.add_cb(MixUp())
 
     # Add progress bar and CSV logger (only works in interactive/notebook environment)
-    # Check if running in notebook
     try:
         get_ipython().__class__.__name__
         # Running in IPython/Jupyter
@@ -302,7 +161,7 @@ if __name__ == '__main__':
     print("Testing learner creation...")
 
     data_dir = '/kaggle/input/data'
-    train_val_df, disease_labels,_ = prepare_chestxray14_dataframe(data_dir, seed=85, filter_normal=True)
+    train_val_df, disease_labels, _ = prepare_chestxray14_dataframe(data_dir, seed=85, filter_normal=True)
     dls = create_dataloaders(train_val_df, disease_labels, batch_size=64)
 
     # Create learner
@@ -310,8 +169,7 @@ if __name__ == '__main__':
         dls,
         num_classes=14,
         loss_type='bce',
-        update_strategy='rarity',
-        model_name='efficientnet_b0'
+        model_name='efficientnet_v2_s'
     )
 
     print("\nLearner created successfully!")

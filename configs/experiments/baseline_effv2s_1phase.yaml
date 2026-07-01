@@ -1,8 +1,8 @@
-# Baseline EfficientNetV2-S without Memory - Single Phase Training
-# Train directly on all images (no two-phase training)
+# Baseline EfficientNetV2-S - Single Stage Training
+# Train directly on all images (no two-stage training), no momentum/multi-scale
 
 experiment_name: baseline_effv2s_1phase
-description: "Baseline EfficientNetV2-S single phase training on all images"
+description: "Baseline EfficientNetV2-S, single-stage training on all images"
 
 # ========================================
 # Model Configuration
@@ -14,10 +14,21 @@ model:
   dropout_rate: 0.3
 
 # ========================================
-# Memory Bank Configuration (DISABLED)
+# Momentum Branch (DISABLED)
 # ========================================
-memory:
-  use_memory: false
+momentum:
+  use_momentum: false
+  momentum: 0.999
+
+# ========================================
+# Multi-Scale Fusion (DISABLED)
+# ========================================
+multiscale:
+  use_multiscale: false
+  reduction: 8
+  use_conv1x1: true
+  use_conv3x3: true
+  use_conv5x5: true
 
 # ========================================
 # Data Configuration
@@ -29,7 +40,7 @@ data:
   valid_pct: 0.125
 
 # ========================================
-# Training: Single Phase on All Images
+# Single Stage: All Images
 # ========================================
 phase1:
   filter_normal: false  # Train on all images
@@ -37,7 +48,7 @@ phase1:
   num_workers: 4
   loss: bce
   freeze_epochs: 3
-  total_epochs: 25  # Longer training since single phase
+  total_epochs: 25  # Longer training since single stage
   use_lr_finder: true
   optimizer: adam
   lr: 0.0001

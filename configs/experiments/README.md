@@ -1,50 +1,37 @@
 # Experiment Configuration Files
 
-This directory contains complete YAML configuration files for different experiments.
+This directory contains complete YAML configuration files for DR-Net experiments.
 
 ## Usage
 
 Run training with any experiment config:
 
 ```bash
-python train.py --config configs/experiments/memory_rarity_effv2s.yaml
+python train.py --config configs/experiments/drnet_full_effv2s.yaml
 ```
 
 ## Available Experiments
 
-### Baseline (No Memory)
-- **`baseline_effv2s.yaml`**: EfficientNetV2-S without memory augmentation
+- **`drnet_full_effv2s.yaml`**: DR-Net (paper default) — EfficientNetV2-S with momentum
+  anchoring (Eq. 2-3) + multi-scale fusion (Eq. 9), two-stage training. Reproduces the
+  main result (mean AUC 0.873).
+- **`baseline_effv2s.yaml`**: EfficientNetV2-S with momentum anchoring and multi-scale
+  fusion both disabled, two-stage training. Corresponds to the "Baseline" row of the
+  component ablation (Table II).
+- **`baseline_effv2s_1phase.yaml`**: Same baseline architecture, single-stage training
+  on the full dataset (no Stage 1 / Stage 2 split).
 
-### Memory-Augmented Models
-
-#### Different Backbones
-- **`memory_rarity_effv2s.yaml`**: EfficientNetV2-S with rarity memory (default)
-- **`memory_rarity_effv2m.yaml`**: EfficientNetV2-M with rarity memory (larger model)
-- **`memory_rarity_resnet50.yaml`**: ResNet50 with rarity memory
-- **`memory_rarity_densenet121.yaml`**: DenseNet121 with rarity memory
-
-#### Different Memory Strategies
-- **`memory_rarity_effv2s.yaml`**: Rarity-based strategy (default)
-- **`memory_diversity_effv2s.yaml`**: Diversity-based strategy
-- **`memory_hybrid_effv2s.yaml`**: Hybrid strategy (rarity + diversity)
-
-### Ablation Studies
-
-#### Retrieval Settings
-- **`ablation_no_normalize.yaml`**: Without normalization of retrieved features
-- **`ablation_topk1.yaml`**: Retrieve only 1 memory feature (vs default 3)
-- **`ablation_topk5.yaml`**: Retrieve 5 memory features (vs default 3)
-
-#### Memory Bank Size
-- **`ablation_bank256.yaml`**: Smaller bank (256 slots vs default 512)
-- **`ablation_bank1024.yaml`**: Larger bank (1024 slots vs default 512)
+To reproduce the other rows of the component ablation (multiscale-only, momentum-only)
+or the backbone/momentum-coefficient/kernel sensitivity studies, copy
+`drnet_full_effv2s.yaml` and toggle the relevant fields under `momentum:` / `multiscale:`
+/ `model.backbone` as described below.
 
 ## Config File Structure
 
 Each config file contains:
 
 ```yaml
-experiment_name: memory_rarity_effv2s
+experiment_name: drnet_full_effv2s
 description: "Brief description"
 
 # Model configuration
@@ -54,13 +41,18 @@ model:
   pretrained: true
   dropout_rate: 0.3
 
-# Memory bank configuration
-memory:
-  use_memory: true
-  bank_size: 512
-  update_strategy: rarity
-  top_k: 3
-  normalize_retrieved: 'both'
+# Momentum branch (Eq. 2-3)
+momentum:
+  use_momentum: true
+  momentum: 0.999          # EMA coefficient m
+
+# Multi-scale fusion (Eq. 9)
+multiscale:
+  use_multiscale: true
+  reduction: 8              # C -> C/8 per branch
+  use_conv1x1: true
+  use_conv3x3: true
+  use_conv5x5: true
 
 # Data configuration
 data:
@@ -69,16 +61,15 @@ data:
   seed: 85
   valid_pct: 0.125
 
-# Phase 1: Abnormal images only
+# Stage 1: Abnormal images only
 phase1:
   filter_normal: true
   batch_size: 64
   loss: bce
   freeze_epochs: 3
   total_epochs: 20
-  memory_momentum: 0.9
 
-# Phase 2: All images
+# Stage 2: All images (omit this block for single-stage training)
 phase2:
   filter_normal: false
   batch_size: 128
@@ -86,7 +77,6 @@ phase2:
   epochs: 5
   lr_min: 0.00002
   lr_max: 0.00008
-  memory_momentum: 0.9999  # Higher momentum!
   load_from_phase1: true
 
 # Evaluation
@@ -97,39 +87,31 @@ evaluation:
 
 ## Key Parameters
 
-### Memory Strategy
-- **`rarity`**: Select rare/hard examples based on prediction confidence
-- **`diversity`**: Select diverse examples to cover feature space
-- **`hybrid`**: Combine rarity and diversity (use `diversity_weight`)
-- **`statistical`**: Statistical-based selection
-- **`entropy`**: Entropy-based selection
-- **`fifo`**: First-in-first-out (baseline)
-- **`reservoir`**: Reservoir sampling (baseline)
+### Momentum Branch (`momentum:`)
+- **`use_momentum`**: Enable/disable the EMA reference branch on the final block
+- **`momentum`**: EMA coefficient `m`. Paper default is `0.999`; the sensitivity
+  study (Table `momentum_coefficient`) shows `m=0.90` and `m=0.999` both perform
+  well, while `m=0.99` is unstable — treat `m` as needing per-dataset validation.
 
-### Memory Bank Size
-- **256**: Smaller bank, faster updates, less coverage
-- **512**: Default, good balance
-- **1024**: Larger bank, more coverage, slower updates
+### Multi-Scale Fusion (`multiscale:`)
+- **`use_multiscale`**: Enable/disable the fusion module entirely
+- **`reduction`**: Channel reduction factor per branch (default 8, i.e. C/8)
+- **`use_conv1x1` / `use_conv3x3` / `use_conv5x5`**: Toggle individual receptive-field
+  branches, matching the kernel-configuration ablation (Table `ablation_kernel`).
+  The 3x3 branch is the most important; removing 5x5 can sometimes help by dropping
+  irrelevant anatomical context.
 
-### Top-k Retrieval
-- **1**: Only most similar feature
-- **3**: Default, 3 most similar features
-- **5**: More context from memory
-
-### Normalize Retrieved
-- **true**: Normalize retrieved features (default, better gradient flow)
-- **false**: No normalization (ablation study)
-
-### Phase 2 Memory Momentum
-- **0.9999**: Very high (default), slow memory updates in Phase 2
-- This is CRITICAL for good performance with normal images!
+### Backbone (`model.backbone`)
+- **`efficientnet_v2_s`**: Default, best-performing backbone (mean AUC 0.873)
+- **`resnet50`**, **`densenet121`**: For the backbone comparison study (Table
+  `backbone_comparison`); both peak around mean AUC 0.849.
 
 ## Creating New Experiments
 
 Copy an existing config and modify the parameters:
 
 ```bash
-cp configs/experiments/memory_rarity_effv2s.yaml configs/experiments/my_experiment.yaml
+cp configs/experiments/drnet_full_effv2s.yaml configs/experiments/my_experiment.yaml
 # Edit my_experiment.yaml
 python train.py --config configs/experiments/my_experiment.yaml
 ```
@@ -137,9 +119,7 @@ python train.py --config configs/experiments/my_experiment.yaml
 ## Important Notes
 
 1. **Data Directory**: Update `data.data_dir` to your local path
-2. **Batch Size**: Adjust based on your GPU memory:
-   - EfficientNetV2-S: bs=64/128 (default)
-   - EfficientNetV2-M: bs=32/64 (larger model)
-   - ResNet50/DenseNet121: bs=64/128
-3. **Phase 2 Momentum**: Always use 0.9999 for Phase 2 (matches notebook)
+2. **Batch Size**: Adjust based on your GPU memory (default: Stage 1 bs=64, Stage 2 bs=128)
+3. **Single-stage training**: Omit the `phase2:` block to train in a single stage on
+   the full dataset (see `baseline_effv2s_1phase.yaml`)
 4. **Save Names**: Models are saved with names from `phase1.save_name` and `phase2.save_name`

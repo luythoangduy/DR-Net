@@ -1,8 +1,8 @@
 """
-FastAI Evaluation script following mem_model.ipynb structure
+FastAI Evaluation script for DR-Net (momentum-anchored, multi-scale fusion model)
 
 Usage:
-    python evaluate_fastai.py --model_path models/fastai_memory_model_phase2 --data_dir /path/to/data
+    python evaluate_fastai.py --model_path models/phase2_model --data_dir /path/to/data
 """
 
 import argparse
@@ -184,7 +184,7 @@ def main():
                        help='Path to data directory')
     parser.add_argument('--batch_size', type=int, default=128,
                        help='Batch size for evaluation')
-    parser.add_argument('--experiment', type=str, default='memory_rarity_effv2s',
+    parser.add_argument('--experiment', type=str, default='drnet_full_effv2s',
                        help='Experiment name from config.py')
     parser.add_argument('--detailed', action='store_true',
                        help='Show detailed metrics with precision, recall, F1')
@@ -228,8 +228,12 @@ def main():
         dls,
         num_classes=NUM_CLASSES,
         loss_type='bce',
-        update_strategy=exp_config['memory']['update_strategy'] if exp_config['memory']['use_memory'] else 'rarity',
-        bank_size=exp_config['memory']['bank_size'] if exp_config['memory']['use_memory'] else 0,
+        use_momentum=exp_config['momentum']['use_momentum'],
+        momentum=exp_config['momentum'].get('momentum', 0.999),
+        use_multiscale=exp_config['multiscale']['use_multiscale'],
+        use_conv1x1=exp_config['multiscale'].get('use_conv1x1', True),
+        use_conv3x3=exp_config['multiscale'].get('use_conv3x3', True),
+        use_conv5x5=exp_config['multiscale'].get('use_conv5x5', True),
         model_name=exp_config['backbone']['name'],
         use_fp16=True
     )

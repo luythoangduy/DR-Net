@@ -1,6 +1,49 @@
 # Changelog
 
-## YAML Configuration System (Latest)
+## DR-Net Rewrite (Latest)
+
+Rebranded the project to **DR-Net** and rewrote the architecture to match the
+published manuscript ("DR-Net: Mitigating Gradient-Induced Feature Drift in
+Long-Tailed Chest X-Ray Classification via Momentum Anchoring"). The
+memory-bank mechanism from the earlier prototype has been removed entirely
+and replaced with the paper's actual two components:
+
+- **Momentum-anchored reference branch** (`models/model.py::MomentumBranch`,
+  Eq. 2-3): an EMA mirror of the final backbone block, updated only via
+  exponential moving average with a stop-gradient, no backpropagation.
+- **Multi-scale fusion module** (`models/model.py::MultiScaleFusion`, Eq. 9):
+  parallel 1x1/3x3/5x5 convolutions, each reducing channels to C/8, concatenated
+  and projected back to C, added to the momentum branch before pooling (Eq. 10).
+
+### Removed
+- `models/memory_bank.py` and all `use_memory`/`bank_size`/`update_strategy`
+  parameters throughout the codebase
+- 30 memory-strategy and memory-bank-size ablation YAML configs
+- `mem_model.ipynb` (superseded by `train.py` / `evaluate_fastai.py`, described
+  the old memory-bank model)
+
+### Added
+- `models/model.py::MomentumBranch`, `MultiScaleFusion` — the two DR-Net components
+- `configs/experiments/drnet_full_effv2s.yaml` — paper-default full model config
+- `momentum:` / `multiscale:` sections in the YAML config schema (replacing `memory:`)
+- Component-ablation presets in `configs/config.py` (`baseline`, `multiscale_only`,
+  `momentum_only`, `full`), matching Table II of the paper
+- README figures copied from the manuscript under `assets/figures/`
+
+### Changed
+- `models/model.py::ChestXrayModel` — the momentum branch is now updated
+  automatically inside `forward()` during training; no `MomentumUpdateCallback`
+  or warm-up scheduling needed
+- `training/fastai_learner.py::create_fastai_learner` — replaced all memory
+  parameters with `use_momentum`, `momentum`, `use_multiscale`,
+  `multiscale_reduction`, `use_conv1x1/3x3/5x5`
+- `train.py` now supports single-stage configs (omit the `phase2:` block) and
+  reads the `momentum:`/`multiscale:` config sections instead of `memory:`
+- `configs/experiments/` reduced from 38 to 3 files: `drnet_full_effv2s.yaml`,
+  `baseline_effv2s.yaml`, `baseline_effv2s_1phase.yaml`
+- `requirements.txt` now lists `PyYAML`, which `train.py` already depended on
+
+## YAML Configuration System
 
 ### New Features
 

@@ -7,7 +7,7 @@ This module provides backward compatibility with the legacy Python config.
 
 from .config import (
     get_backbone_config,
-    get_memory_config,
+    get_component_config,
     get_experiment_config,
     SEED,
     NUM_CLASSES,
@@ -20,7 +20,7 @@ from .config import (
 __all__ = [
     # Main functions
     'get_backbone_config',
-    'get_memory_config',
+    'get_component_config',
     'get_experiment_config',
 
     # Constants

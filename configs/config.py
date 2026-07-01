@@ -1,6 +1,6 @@
 """
-Configuration file for Memory-Augmented Chest X-Ray Classification
-Based on the paper: "Mitigating Class Imbalance in Chest X-Ray Classification with Memory-Augmented Models"
+Configuration file for DR-Net: Momentum-Anchored Multi-Scale Fusion Model
+for Long-Tailed Chest X-Ray Classification
 """
 
 # Random seed for reproducibility
@@ -53,7 +53,7 @@ BACKBONE_CONFIGS = {
         'name': 'efficientnet_v2_s',
         'pretrained': True,
         'feature_dim': 1280,
-        'description': 'EfficientNetV2-S backbone (default)'
+        'description': 'EfficientNetV2-S backbone (default, best in paper)'
     },
     'efficientnet_v2_m': {
         'name': 'efficientnet_v2_m',
@@ -72,88 +72,56 @@ BACKBONE_CONFIGS = {
 # Default backbone
 DEFAULT_BACKBONE = 'efficientnet_v2_s'
 
-# ============== Memory Bank Configurations ==============
-MEMORY_CONFIGS = {
-    # Memory enabled/disabled
-    'use_memory': True,  # Set to False to disable memory bank
+# ============== Momentum Branch Configurations (Eq. 2-3) ==============
+MOMENTUM_CONFIGS = {
+    # Momentum-anchored reference branch enabled/disabled
+    'use_momentum': True,
 
-    # Memory bank size
-    'bank_size': 512,
-
-    # Update strategies
-    'update_strategy': 'rarity',  # Options: 'rarity', 'statistical', 'entropy', 'diversity', 'hybrid', 'fifo', 'reservoir'
-
-    # Rarity threshold for filtering features
-    'rarity_threshold': 0.2,  # Features with rarity score < threshold are stored
-
-    # Diversity weight (for hybrid strategy)
-    'diversity_weight': 0.5,  # Balance between rarity and diversity
-
-    # Momentum for running statistics
-    'memory_momentum': 0.9,
-
-    # Retrieval settings
-    'top_k': 3,  # Number of similar features to retrieve
-    'normalize_retrieved': True,  # Whether to normalize retrieved features
-
-    # Self-matching threshold
-    'self_match_threshold': 0.9999  # Avoid retrieving identical features
+    # EMA coefficient m. Paper default is 0.999; m=0.90 gives a slightly
+    # higher peak AUC in the sensitivity study, m=0.99 is unstable.
+    'momentum': 0.999,
 }
 
-# Preset memory configurations
-MEMORY_PRESETS = {
-    'no_memory': {
-        'use_memory': False,
-        'bank_size': 0,
-        'update_strategy': None,
-        'description': 'Baseline without memory augmentation'
+# ============== Multi-Scale Fusion Configurations (Eq. 9) ==============
+MULTISCALE_CONFIGS = {
+    # Multi-scale fusion module enabled/disabled
+    'use_multiscale': True,
+
+    # Channel reduction factor for each parallel branch (C -> C/reduction)
+    'reduction': 8,
+
+    # Individual branch toggles (for the kernel-configuration ablation)
+    'use_conv1x1': True,
+    'use_conv3x3': True,
+    'use_conv5x5': True,
+}
+
+# Preset component configurations, mirroring the ablation in Table II of the paper
+COMPONENT_PRESETS = {
+    'baseline': {
+        'momentum': {'use_momentum': False, 'momentum': 0.999},
+        'multiscale': {'use_multiscale': False, 'reduction': 8,
+                        'use_conv1x1': True, 'use_conv3x3': True, 'use_conv5x5': True},
+        'description': 'Backbone + classifier only, no momentum anchoring or multi-scale fusion',
     },
-    'rarity_based': {
-        'use_memory': True,
-        'bank_size': 512,
-        'update_strategy': 'rarity',
-        'rarity_threshold': 0.2,
-        'top_k': 3,
-        'normalize_retrieved': True,
-        'description': 'Rarity-based memory update (default from paper)'
+    'multiscale_only': {
+        'momentum': {'use_momentum': False, 'momentum': 0.999},
+        'multiscale': {'use_multiscale': True, 'reduction': 8,
+                        'use_conv1x1': True, 'use_conv3x3': True, 'use_conv5x5': True},
+        'description': 'Baseline + multi-scale fusion module, no momentum branch',
     },
-    'statistical': {
-        'use_memory': True,
-        'bank_size': 512,
-        'update_strategy': 'statistical',
-        'rarity_threshold': 0.2,
-        'top_k': 3,
-        'normalize_retrieved': True,
-        'memory_momentum': 0.9,
-        'description': 'Statistical outlier detection with running mean'
+    'momentum_only': {
+        'momentum': {'use_momentum': True, 'momentum': 0.999},
+        'multiscale': {'use_multiscale': False, 'reduction': 8,
+                        'use_conv1x1': True, 'use_conv3x3': True, 'use_conv5x5': True},
+        'description': 'Baseline + momentum-anchored branch, no multi-scale fusion',
     },
-    'diversity_based': {
-        'use_memory': True,
-        'bank_size': 512,
-        'update_strategy': 'diversity',
-        'rarity_threshold': 0.2,
-        'top_k': 3,
-        'normalize_retrieved': True,
-        'description': 'Diversity-based feature selection'
+    'full': {
+        'momentum': {'use_momentum': True, 'momentum': 0.999},
+        'multiscale': {'use_multiscale': True, 'reduction': 8,
+                        'use_conv1x1': True, 'use_conv3x3': True, 'use_conv5x5': True},
+        'description': 'DR-Net: momentum anchoring + multi-scale fusion (paper default)',
     },
-    'hybrid': {
-        'use_memory': True,
-        'bank_size': 512,
-        'update_strategy': 'hybrid',
-        'rarity_threshold': 0.2,
-        'diversity_weight': 0.5,
-        'top_k': 3,
-        'normalize_retrieved': True,
-        'description': 'Hybrid rarity + diversity strategy'
-    },
-    'fifo': {
-        'use_memory': True,
-        'bank_size': 512,
-        'update_strategy': 'fifo',
-        'top_k': 3,
-        'normalize_retrieved': True,
-        'description': 'Simple FIFO memory queue'
-    }
 }
 
 # ============== Loss Function Configurations ==============
@@ -177,13 +145,13 @@ LOSS_CONFIGS = {
     }
 }
 
-# Training phase configurations
+# Training phase configurations (Section IV.E in the paper)
 PHASE1_CONFIG = {
     'loss': 'bce',
     'batch_size': 64,
     'epochs': 3,
     'data_filter': 'abnormal_only',  # Only abnormal images
-    'description': 'Phase 1: Train on abnormal images with BCE loss'
+    'description': 'Stage 1: Train on abnormal images with BCE loss'
 }
 
 PHASE2_CONFIG = {
@@ -192,77 +160,54 @@ PHASE2_CONFIG = {
     'epochs': 5,
     'data_filter': 'all',  # All images including normal
     'lr_range': (2e-5, 8e-5),
-    'description': 'Phase 2: Fine-tune on full dataset with ASL'
+    'description': 'Stage 2: Fine-tune on full dataset with ASL'
 }
 
 # ============== Experiment Configurations ==============
 # Easy configuration for running different experiments
 EXPERIMENT_CONFIGS = {
-    'baseline_resnet50': {
-        'backbone': 'resnet50',
-        'memory_preset': 'no_memory',
-        'loss_phase1': 'bce',
-        'loss_phase2': 'asymmetric',
-        'description': 'Baseline ResNet-50 without memory'
-    },
-    'baseline_densenet121': {
-        'backbone': 'densenet121',
-        'memory_preset': 'no_memory',
-        'loss_phase1': 'bce',
-        'loss_phase2': 'asymmetric',
-        'description': 'Baseline DenseNet-121 without memory'
-    },
     'baseline_effv2s': {
         'backbone': 'efficientnet_v2_s',
-        'memory_preset': 'no_memory',
+        'component_preset': 'baseline',
         'loss_phase1': 'bce',
         'loss_phase2': 'asymmetric',
-        'description': 'Baseline EfficientNetV2-S without memory'
+        'description': 'Baseline EfficientNetV2-S, no momentum anchoring or multi-scale fusion',
     },
-    'memory_rarity_effv2s': {
+    'multiscale_only_effv2s': {
         'backbone': 'efficientnet_v2_s',
-        'memory_preset': 'rarity_based',
+        'component_preset': 'multiscale_only',
         'loss_phase1': 'bce',
         'loss_phase2': 'asymmetric',
-        'description': 'EfficientNetV2-S with rarity-based memory (paper default)'
+        'description': 'EfficientNetV2-S + multi-scale fusion only',
     },
-    'memory_hybrid_effv2s': {
+    'momentum_only_effv2s': {
         'backbone': 'efficientnet_v2_s',
-        'memory_preset': 'hybrid',
+        'component_preset': 'momentum_only',
         'loss_phase1': 'bce',
         'loss_phase2': 'asymmetric',
-        'description': 'EfficientNetV2-S with hybrid memory strategy'
+        'description': 'EfficientNetV2-S + momentum anchoring only',
     },
-    'memory_rarity_resnet50': {
+    'drnet_full_effv2s': {
+        'backbone': 'efficientnet_v2_s',
+        'component_preset': 'full',
+        'loss_phase1': 'bce',
+        'loss_phase2': 'asymmetric',
+        'description': 'DR-Net (paper default): EfficientNetV2-S + momentum anchoring + multi-scale fusion',
+    },
+    'drnet_full_resnet50': {
         'backbone': 'resnet50',
-        'memory_preset': 'rarity_based',
+        'component_preset': 'full',
         'loss_phase1': 'bce',
         'loss_phase2': 'asymmetric',
-        'description': 'ResNet-50 with rarity-based memory'
+        'description': 'DR-Net with ResNet50 backbone',
     },
-    'memory_rarity_densenet121': {
+    'drnet_full_densenet121': {
         'backbone': 'densenet121',
-        'memory_preset': 'rarity_based',
+        'component_preset': 'full',
         'loss_phase1': 'bce',
         'loss_phase2': 'asymmetric',
-        'description': 'DenseNet-121 with rarity-based memory'
+        'description': 'DR-Net with DenseNet121 backbone',
     },
-    'memory_normalized_retrieve': {
-        'backbone': 'efficientnet_v2_s',
-        'memory_preset': 'rarity_based',
-        'memory_override': {'normalize_retrieved': True},
-        'loss_phase1': 'bce',
-        'loss_phase2': 'asymmetric',
-        'description': 'With normalized retrieval'
-    },
-    'memory_unnormalized_retrieve': {
-        'backbone': 'efficientnet_v2_s',
-        'memory_preset': 'rarity_based',
-        'memory_override': {'normalize_retrieved': False},
-        'loss_phase1': 'bce',
-        'loss_phase2': 'asymmetric',
-        'description': 'Without normalized retrieval'
-    }
 }
 
 # ============== Utility Functions ==============
@@ -272,11 +217,12 @@ def get_backbone_config(backbone_name=None):
         backbone_name = DEFAULT_BACKBONE
     return BACKBONE_CONFIGS.get(backbone_name, BACKBONE_CONFIGS[DEFAULT_BACKBONE])
 
-def get_memory_config(preset_name='rarity_based', **overrides):
-    """Get memory configuration with optional overrides"""
-    config = MEMORY_PRESETS.get(preset_name, MEMORY_PRESETS['rarity_based']).copy()
-    config.update(overrides)
-    return config
+def get_component_config(preset_name='full', **overrides):
+    """Get momentum/multi-scale component configuration with optional overrides"""
+    preset = COMPONENT_PRESETS.get(preset_name, COMPONENT_PRESETS['full'])
+    momentum_cfg = {**preset['momentum'], **overrides.get('momentum', {})}
+    multiscale_cfg = {**preset['multiscale'], **overrides.get('multiscale', {})}
+    return {'momentum': momentum_cfg, 'multiscale': multiscale_cfg}
 
 def get_experiment_config(experiment_name):
     """Get complete experiment configuration"""
@@ -287,14 +233,15 @@ def get_experiment_config(experiment_name):
 
     # Build complete configuration
     backbone_cfg = get_backbone_config(exp_config['backbone'])
-    memory_cfg = get_memory_config(
-        exp_config['memory_preset'],
-        **exp_config.get('memory_override', {})
+    component_cfg = get_component_config(
+        exp_config['component_preset'],
+        **exp_config.get('component_override', {})
     )
 
     return {
         'backbone': backbone_cfg,
-        'memory': memory_cfg,
+        'momentum': component_cfg['momentum'],
+        'multiscale': component_cfg['multiscale'],
         'loss_phase1': exp_config['loss_phase1'],
         'loss_phase2': exp_config['loss_phase2'],
         'description': exp_config['description']

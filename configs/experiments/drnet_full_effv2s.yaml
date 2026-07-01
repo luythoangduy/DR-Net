@@ -1,30 +1,34 @@
-# Memory-Augmented DenseNet121 with Rarity Strategy
-# DenseNet121 backbone variant
+# DR-Net (paper default): EfficientNetV2-S + Momentum Anchoring + Multi-Scale Fusion
+# Reproduces the main result in Table I / II of the manuscript (mean AUC 0.873)
 
-experiment_name: memory_rarity_densenet121
-description: "DenseNet121 with rarity-based memory strategy"
+experiment_name: drnet_full_effv2s
+description: "DR-Net: EfficientNetV2-S with momentum-anchored multi-scale fusion (paper default)"
 
 # ========================================
 # Model Configuration
 # ========================================
 model:
   num_classes: 14
-  backbone: densenet121
+  backbone: efficientnet_v2_s
   pretrained: true
   dropout_rate: 0.3
 
 # ========================================
-# Memory Bank Configuration
+# Momentum Branch (Eq. 2-3)
 # ========================================
-memory:
-  use_memory: true
-  bank_size: 512
-  update_strategy: rarity
-  rarity_threshold: 0.2
-  top_k: 3
-  normalize_retrieved: 'both'
-  memory_momentum: 0.9
-  self_match_threshold: 0.9999
+momentum:
+  use_momentum: true
+  momentum: 0.999  # EMA coefficient m (paper default; anchors only the final block)
+
+# ========================================
+# Multi-Scale Fusion (Eq. 9)
+# ========================================
+multiscale:
+  use_multiscale: true
+  reduction: 8       # C -> C/8 per branch
+  use_conv1x1: true
+  use_conv3x3: true
+  use_conv5x5: true
 
 # ========================================
 # Data Configuration
@@ -33,48 +37,55 @@ data:
   data_dir: /kaggle/input/data
   image_size: [224, 224]
   seed: 85
-  valid_pct: 0.125
+  valid_pct: 0.125  # 12.5% validation
 
 # ========================================
-# Training Phase 1
+# Stage 1: Abnormal Images Only
 # ========================================
 phase1:
-  filter_normal: true
+  filter_normal: true  # Only abnormal images
   batch_size: 64
   num_workers: 4
+
   loss: bce
   freeze_epochs: 3
   total_epochs: 20
   use_lr_finder: true
+
   optimizer: adam
   lr: 0.0001
   weight_decay: 0.01
-  memory_momentum: 0.9
+
   early_stopping_patience: 5
   save_best: true
   min_delta: 0.0001
-  save_name: densenet121_phase1
+
+  save_name: phase1_model
 
 # ========================================
-# Training Phase 2
+# Stage 2: All Images
 # ========================================
 phase2:
-  filter_normal: false
+  filter_normal: false  # Include normal images
   batch_size: 128
   num_workers: 4
+
   loss: asymmetric
   epochs: 5
-  lr_min: 0.00002
-  lr_max: 0.00008
+  lr_min: 0.00002  # 2e-5
+  lr_max: 0.00008  # 8e-5
+
   optimizer: adam
   weight_decay: 0.01
-  memory_momentum: 0.9999
+
   early_stopping_patience: 5
   save_best: true
   min_delta: 0.0001
+
   load_from_phase1: true
-  phase1_checkpoint: model
-  save_name: densenet121_phase2
+  phase1_checkpoint: phase1_model
+
+  save_name: phase2_model
 
 # ========================================
 # Evaluation

@@ -1,5 +1,4 @@
 from .backbone import get_backbone
-from .memory_bank import MemoryBank
-from .model import ChestXrayModel
+from .model import ChestXrayModel, MomentumBranch, MultiScaleFusion, create_model
 
-__all__ = ['get_backbone', 'MemoryBank', 'ChestXrayModel']
+__all__ = ['get_backbone', 'ChestXrayModel', 'MomentumBranch', 'MultiScaleFusion', 'create_model']
